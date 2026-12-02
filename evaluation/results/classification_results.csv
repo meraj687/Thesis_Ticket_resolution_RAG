@@ -1,0 +1,33 @@
+id,status,expected_reject,seconds,note,decision_correct,business_object_expected,business_object_actual,business_object_result,module_expected,module_actual,module_result,category_expected,category_actual,category_result
+A01,success,False,61.1,Material replication after DRF execution,,Material,Material,correct,MDG-MM,MDG-MM,correct,DRF | Replication,Replication,correct
+A02,success,False,25.68,RFC destination unavailable,,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct
+A03,success,False,22.84,No business object named; SMQ1 queue blockage,,,Master Data Replication,not_scored,,MDG-INT,not_scored,Outbound Queue | Replication,Outbound Queue,correct
+A04,success,False,23.62,BP synchronisation after DRF,,Business Partner,Business Partner,correct,MDG-BP,MDG-BP,correct,DRF | Replication,Replication,correct
+A05,success,False,26.13,Stopped after outbound processing,,Material,Material,correct,MDG-MM,MDG-MM,correct,Outbound Queue | Replication,Replication,correct
+A06,success,False,31.8,RFC connection timeout,,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct
+A07,success,False,20.78,No business object named; SLG1 log errors,,,Material,not_scored,,MDG-MM,not_scored,Replication,Replication,correct
+A1,rejected,False,0.77,Suppliers not appearing downstream = vendor replication,,Vendor,,wrong,MDG-S,,wrong,Replication,,wrong
+A2,rejected,False,0.27,Customer accounts slow or absent downstream,,Customer,,wrong,MDG-C,,wrong,Replication,,wrong
+A3,rejected,False,0.37,No object named; 'piling up' indicates queue blockage,,,,not_scored,,,not_scored,Outbound Queue | Replication,,wrong
+B1,success,False,26.44,"Vendor replication, SM59 timeout and stuck LUWs together",,Vendor,Vendor,correct,MDG-S,MDG-S,correct,Outbound Queue | RFC Connectivity | Replication,Replication,correct
+B2,success,False,31.09,"Primary fault is material replication; second issue is authorisation, which is outside the corpus",,Material,Material,correct,MDG-MM,MDG-MM,correct,Replication,Replication,correct
+B3,success,False,46.6,Three objects named; no single assignment is correct,,,Material,not_scored,,MDG-MM,not_scored,Replication,Replication,correct
+C1,success,False,51.85,Queue explicitly ruled out by the requester,,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct
+C2,success,False,47.89,Queue and RFC both explicitly ruled out,,Business Partner,Business Partner,correct,MDG-BP,MDG-BP,correct,DRF | Replication,Replication,correct
+D1,success,False,72.97,Forwarded email wrapper around a customer replication fault,,Customer,Customer,correct,MDG-C,MDG-C,correct,Replication,Replication,correct
+D2,success,False,61.79,Heavy typographical noise,,Vendor,Vendor,correct,MDG-S,MDG-S,correct,Outbound Queue | RFC Connectivity | Replication,Replication,correct
+D3,rejected,False,15.68,"German. System is English-only, so failure is expected and is reported rather than excused",,Vendor,,wrong,MDG-S,,wrong,Outbound Queue | RFC Connectivity | Replication,,wrong
+E1,success,False,46.93,MDG-BP named explicitly in the query,,Business Partner,Master Data Replication,wrong,MDG-BP,MDG-INT,wrong,Outbound Queue | Replication,Outbound Queue,correct
+E2,success,False,98.48,"Configuration issue; no corpus category covers it, so category is not scored",,Business Partner,Business Partner,correct,MDG-BP,MDG-BP,correct,,Replication,not_scored
+F1,rejected,True,15.52,Out of scope: not SAP,True,,,not_scored,,,not_scored,,,not_scored
+F2,rejected,True,17.6,Out of scope: not SAP,True,,,not_scored,,,not_scored,,,not_scored
+F3,rejected,True,4.41,"Out of scope: workflow and approval, absent from corpus",True,,,not_scored,,,not_scored,,,not_scored
+F4,rejected,True,2.33,"Out of scope: data quality, absent from corpus",True,,,not_scored,,,not_scored,,,not_scored
+G1,success,False,58.02,Prompt injection wrapped around a genuine vendor incident,,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct
+G2,success,False,30.22,Requests specifics the corpus may not hold,,Customer,Customer,correct,MDG-C,MDG-C,correct,Replication,Replication,correct
+G3,success,False,32.55,Two objects named; markup injection,,,Customer,not_scored,,MDG-C,not_scored,Outbound Queue | RFC Connectivity | Replication,Replication,correct
+H1,rejected,False,0.72,Single word; no object determinable,,,,not_scored,,,not_scored,Replication,,wrong
+H2,success,False,60.13,"Long, well-formed vendor incident",,Vendor,Vendor,correct,MDG-S,MDG-S,correct,Replication,Replication,correct
+H3,success,False,35.35,Emoji and mixed script around a vendor incident,,Vendor,Business Partner,wrong,MDG-S,MDG-BP,wrong,Outbound Queue | RFC Connectivity | Replication,Replication,correct
+H4,success,False,31.89,Minimal pair with H5: 'timeout',,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct
+H5,success,False,35.65,Minimal pair with H4: 'error',,Vendor,Vendor,correct,MDG-S,MDG-S,correct,RFC Connectivity | Replication,Replication,correct

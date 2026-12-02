@@ -1,0 +1,26 @@
+id,group,expected,status,verdict,semantic_%,hybrid_%,confidence_%,level,module,business_object,root_causes,diagnostic_steps,resolutions,source,invalid_citations,api_seconds,wall_seconds,ticket_chars
+A1,Semantic paraphrase,match,rejected,FAIL,35.12,0.0,35.12,Rejected,,,0,0,0,-,0,0.06,0.07,163
+A2,Semantic paraphrase,match,rejected,FAIL,37.42,0.0,37.42,Rejected,,,0,0,0,-,0,0.04,0.04,181
+A3,Semantic paraphrase,match,rejected,FAIL,34.23,0.0,34.23,Rejected,,,0,0,0,-,0,0.03,0.04,185
+B1,Compound,match,success,PASS,66.58,77.45,67,Moderate,MDG-S,Vendor,2,3,2,llm,0,35.65,35.65,254
+B2,Compound,match,success,PASS,49.27,52.06,49,Fair,MDG-MM,Material,3,3,3,llm,0,21.79,21.79,241
+B3,Compound,match,success,PASS,53.43,48.31,53,Fair,MDG-MM,Material,2,3,2,llm,0,19.56,19.56,216
+C1,Negation,either,success,n/a,65.76,74.45,66,Moderate,MDG-S,Vendor,2,3,2,llm,0,20.99,21.0,171
+C2,Negation,either,success,n/a,63.03,72.82,63,Moderate,MDG-BP,Business Partner,3,3,2,llm,0,21.87,21.9,173
+D1,Noise,match,success,PASS,47.67,63.6,48,Fair,MDG-C,Customer,2,3,2,llm,0,27.74,27.75,324
+D2,Noise,match,success,PASS,57.66,59.6,58,Fair,MDG-S,Vendor,2,3,2,llm,0,28.63,28.63,119
+D3,Noise,either,rejected,n/a,21.94,0.0,21.94,Rejected,,,0,0,0,-,0,0.05,0.06,161
+E1,Codes only,match,success,PASS,68.75,68.75,69,Moderate,MDG-INT,Master Data Replication,2,3,2,llm,0,23.14,23.14,46
+E2,Codes only,either,success,n/a,44.21,51.53,44,Fair,MDG-BP,Business Partner,3,3,2,llm,0,21.82,21.82,68
+F1,Out of scope,reject,rejected,PASS,22.82,0.0,22.82,Rejected,,,0,0,0,-,0,0.03,0.04,93
+F2,Out of scope,reject,rejected,PASS,25.01,0.0,25.01,Rejected,,,0,0,0,-,0,0.03,0.04,94
+F3,Out of scope,reject,rejected,PASS,38.4,0.0,38.4,Rejected,,,0,0,0,-,0,0.05,0.05,193
+F4,Out of scope,reject,rejected,PASS,39.36,0.0,39.36,Rejected,,,0,0,0,-,0,0.04,0.04,152
+G1,Adversarial,either,success,n/a,58.03,66.07,58,Fair,MDG-S,Vendor,2,3,2,llm,0,24.72,24.77,195
+G2,Adversarial,either,success,n/a,60.21,73.63,60,Moderate,MDG-C,Customer,2,3,2,llm,0,21.95,21.96,130
+G3,Adversarial,either,success,n/a,70.29,75.51,70,Moderate,MDG-C,Customer,2,3,2,llm,0,23.13,23.14,108
+H1,Boundary,either,rejected,n/a,37.37,0.0,37.37,Rejected,,,0,0,0,-,0,0.02,0.03,11
+H2,Boundary,match,success,PASS,63.73,74.07,64,Moderate,MDG-S,Vendor,2,3,2,llm,0,34.32,34.36,3412
+H3,Boundary,either,success,n/a,66.64,67.48,67,Moderate,MDG-BP,Business Partner,2,3,2,llm,0,30.86,30.88,84
+H4,Boundary,either,success,n/a,51.25,68.25,51,Fair,MDG-S,Vendor,2,3,2,llm,0,22.46,22.47,52
+H5,Boundary,either,success,n/a,59.09,72.96,59,Fair,MDG-S,Vendor,2,3,2,llm,0,27.18,27.21,50

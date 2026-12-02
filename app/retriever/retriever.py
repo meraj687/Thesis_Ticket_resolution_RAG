@@ -11,13 +11,18 @@ Hybrid retrieval using:
 6. Hybrid re-ranking
 """
 
+import logging
 import re
+
 import numpy as np
 
 from sentence_transformers import SentenceTransformer
 
+from app.core.logger import get_logger
 from app.repositories.embedding_repository import EmbeddingRepository
 from app.retriever.faiss_index import FaissIndex
+
+logger = get_logger("retriever")
 
 
 class SemanticRetriever:
@@ -31,27 +36,38 @@ class SemanticRetriever:
 
     def __init__(self):
 
-        print("Loading Sentence Transformer model...")
+        logger.info("Loading Sentence Transformer model...")
 
         self.model = SentenceTransformer(
             "all-MiniLM-L6-v2"
         )
 
-        print("Loading knowledge records...")
+        logger.info("Loading knowledge records...")
 
         self.records = EmbeddingRepository.load_records()
 
-        print(
-            f"Loaded {len(self.records)} knowledge records."
+        logger.info(
+            "Loaded %d knowledge records.", len(self.records)
         )
 
-        print("Loading FAISS index...")
+        logger.info("Loading FAISS index...")
 
         self.faiss = FaissIndex()
 
         self.faiss.load()
 
-        print("FAISS index loaded.")
+        # The FAISS index and the knowledge file must describe the same
+        # records; otherwise every lookup silently returns the wrong record
+        # or raises IndexError. Fail loudly at startup instead.
+        if self.faiss.index.ntotal != len(self.records):
+            raise RuntimeError(
+                "FAISS index is out of sync with the knowledge base: "
+                f"{self.faiss.index.ntotal} vectors vs "
+                f"{len(self.records)} records. "
+                "Run 'python main.py' to rebuild the index."
+            )
+
+        logger.info("FAISS index loaded.")
 
     # =====================================================
     # TEXT NORMALIZATION
@@ -393,6 +409,38 @@ class SemanticRetriever:
         )
 
     # =====================================================
+    # DE-DUPLICATION KEY
+    # =====================================================
+
+    @staticmethod
+    def incident_key(record):
+        """
+        Identify records that carry the same knowledge.
+
+        The key is the record's CONTENT (issue, root causes, diagnostic
+        steps, resolutions), not its title and labels alone. The knowledge
+        base holds many records that share a title such as "Customer
+        replication failed." but describe different causes and fixes;
+        keying on the title collapsed the 55 records to 16 and hid the rest
+        from both retrieval and the LLM. Only records whose content is
+        identical are now treated as duplicates.
+        """
+
+        def norm(value):
+            if isinstance(value, (list, tuple)):
+                return tuple(
+                    str(item).strip().lower() for item in value
+                )
+            return str(value or "").strip().lower()
+
+        return (
+            norm(getattr(record, "issue", "")),
+            norm(getattr(record, "possible_root_causes", [])),
+            norm(getattr(record, "diagnostic_steps", [])),
+            norm(getattr(record, "recommended_resolution", [])),
+        )
+
+    # =====================================================
     # HYBRID SEARCH
     # =====================================================
 
@@ -441,8 +489,14 @@ class SemanticRetriever:
         # Retrieve wider FAISS candidate pool
         # -------------------------------------------------
 
+        # The knowledge base contains near-duplicate incidents that collapse
+        # during de-duplication below. A pool of top_k*5 could therefore
+        # yield fewer than top_k unique records. Search the whole index when
+        # it is small enough (55 records here), which costs nothing for a
+        # flat FAISS index and guarantees top_k unique results whenever the
+        # base contains that many distinct incidents.
         candidate_k = min(
-            max(top_k * 5, 15),
+            max(top_k * 10, 40),
             len(self.records)
         )
 
@@ -572,13 +626,13 @@ class SemanticRetriever:
         # STEP 5
         # Return Top-K
         # -------------------------------------------------
-
-        # results = candidates[:top_k]
-
+        # STEP 5
+        # Remove duplicate incidents
+        #
+        # De-duplication runs over the FULL candidate pool before the
+        # top_k cut, so collapsing near-duplicates can no longer reduce
+        # the number of records returned.
         # -------------------------------------------------
-# STEP 5
-# Remove duplicate incidents
-# -------------------------------------------------
 
         unique_candidates = []
 
@@ -586,30 +640,7 @@ class SemanticRetriever:
 
         for candidate in candidates:
 
-            record = candidate["record"]
-
-            issue = str(
-                getattr(record, "issue", "")
-            ).strip().lower()
-
-            business_object = str(
-                getattr(record, "business_object", "")
-            ).strip().lower()
-
-            module = str(
-                getattr(record, "module", "")
-            ).strip().lower()
-
-            category = str(
-                getattr(record, "category", "")
-            ).strip().lower()
-
-            incident_key = (
-                issue,
-                business_object,
-                module,
-                category
-            )
+            incident_key = self.incident_key(candidate["record"])
 
             if incident_key in seen_incidents:
                 continue
@@ -635,63 +666,32 @@ class SemanticRetriever:
 
         # -------------------------------------------------
         # DEBUG INFORMATION
+        #
+        # DEBUG level only: printing this on every request pollutes the
+        # server log during evaluation runs and writes ticket text to
+        # stdout. Enable with MDG_LOG_LEVEL=DEBUG.
         # -------------------------------------------------
 
-        print(
-            "\n========== HYBRID RETRIEVAL =========="
-        )
+        if logger.isEnabledFor(logging.DEBUG):
 
-        print(
-            f"Query: {query}"
-        )
-
-        print(
-            f"Technical terms: "
-            f"{self.extract_technical_terms(query)}"
-        )
-
-        for i, result in enumerate(
-            results,
-            start=1
-        ):
-
-            record = result["record"]
-
-            print(
-                f"\n#{i}"
+            logger.debug(
+                "hybrid retrieval | terms=%s | query=%r",
+                self.extract_technical_terms(query),
+                query[:120],
             )
 
-            print(
-                f"Issue: {record.issue}"
-            )
+            for rank, result in enumerate(results, start=1):
 
-            print(
-                f"Hybrid Score: "
-                f"{result['similarity']}"
-            )
-
-            print(
-                f"Semantic: "
-                f"{result['semantic_similarity']}"
-            )
-
-            print(
-                f"Keyword: "
-                f"{result['keyword_score']}"
-            )
-
-            print(
-                f"Business Object: "
-                f"{result['business_object_score']}"
-            )
-
-            print(
-                f"Category: "
-                f"{result['category_score']}"
-            )
-
-        print(
-            "=======================================\n"
-        )
+                logger.debug(
+                    "  #%d hybrid=%.4f semantic=%.4f keyword=%.4f "
+                    "object=%.4f category=%.4f | %s",
+                    rank,
+                    result["similarity"],
+                    result["semantic_similarity"],
+                    result["keyword_score"],
+                    result["business_object_score"],
+                    result["category_score"],
+                    getattr(result["record"], "issue", "")[:70],
+                )
 
         return results

@@ -1,0 +1,19 @@
+# =============================================================================
+# Streamlit theme defaults for the SAP MDG Intelligent Support Assistant
+#
+# The dashboard paints its own light/dark surfaces via CSS (see
+# app/ui/dashboard_v2.py -> THEMES / build_css). This file only overrides the
+# few native Streamlit accents that CSS cannot reliably reach — chiefly the
+# default red primary colour used for radio buttons, spinners and the
+# selected-tab underline.
+# =============================================================================
+
+[theme]
+primaryColor = "#1E7FE0"
+font = "sans serif"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

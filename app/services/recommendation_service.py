@@ -17,7 +17,17 @@ import time
 
 from app.retriever.retriever import SemanticRetriever
 from app.llm.prompt_builder import PromptBuilder
+from app.core.logger import get_logger
 from app.llm.ollama_client import OllamaClient
+from app.services.response_normalizer import (
+    clean_list,
+    clean_text,
+    normalize_recommendation,
+    validate_citations,
+)
+
+
+logger = get_logger("service")
 
 
 class RecommendationService:
@@ -45,7 +55,38 @@ class RecommendationService:
         # be sent to the LLM.
         # -------------------------------------------------
 
+        # -------------------------------------------------
+        # Minimum SAP MDG Relevance Threshold
+        #
+        # Applied to the SEMANTIC similarity, not the hybrid score.
+        #
+        # The hybrid score is 0.60*semantic + 0.25*keyword +
+        # 0.10*business_object + 0.05*category. Its non-semantic terms sum
+        # to exactly 0.40, so gating the hybrid score at 0.40 admitted
+        # tickets with zero semantic similarity whenever ordinary English
+        # words in the keyword list ("customer", "timeout", "connection")
+        # happened to appear. Conversely a perfect semantic match with no
+        # keyword hit peaks at 0.60, making the upper confidence bands
+        # unreachable.
+        #
+        # The hybrid score remains the RANKING signal; relevance and
+        # confidence are judged on semantic similarity alone.
+        # -------------------------------------------------
+
         self.MIN_RELEVANCE_THRESHOLD = 0.40
+
+
+    @staticmethod
+    def best_semantic_similarity(results) -> float:
+        """Highest semantic (cosine) similarity among the retrieved results.
+
+        Falls back to the hybrid score for a result that carries no separate
+        semantic value.
+        """
+        return max(
+            float(item.get("semantic_similarity", item["similarity"]))
+            for item in results
+        )
 
 
     def analyze_ticket(self, ticket: str):
@@ -84,6 +125,7 @@ class RecommendationService:
 
                 "response_time": response_time,
 
+                # `records` is not defined yet on this path
                 "retrieved_records": 0,
 
                 "status": "rejected",
@@ -157,9 +199,13 @@ class RecommendationService:
         # STEP 3 : SAP MDG RELEVANCE CHECK
         # =====================================================
 
-        top_similarity = float(
-            results[0]["similarity"]
-        )
+        # Results are ordered by the HYBRID score, so results[0] is not
+        # necessarily the closest semantic match. Judge relevance on the best
+        # semantic similarity among the retrieved records; otherwise a
+        # keyword-boosted record with low semantic similarity at rank 1 could
+        # get the ticket rejected although a strong semantic match was
+        # retrieved at rank 2.
+        top_similarity = self.best_semantic_similarity(results)
 
         # -----------------------------------------------------
         # Reject unrelated / low-relevance tickets
@@ -189,7 +235,7 @@ class RecommendationService:
 
                 "response_time": response_time,
 
-                "retrieved_records": 0,
+                "retrieved_records": len(records),
 
                 "status": "rejected",
 
@@ -287,236 +333,219 @@ class RecommendationService:
                 answer
             )
 
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, TypeError):
+
+            recommendation = {}
+
+        # The model sometimes returns a list or a bare string, both of
+        # which parse successfully but have no .get(); fall back to the
+        # retrieved records in that case.
+        if not isinstance(recommendation, dict):
 
             recommendation = {}
 
 
+        # Normalise BEFORE the fallback below.
+        #
+        # Small models routinely return structurally valid but semantically
+        # empty values: [[]], [""], "[]", ["N/A"], [{"cause": "..."}].
+        # Normalising first means such a field reduces to [] and correctly
+        # triggers the knowledge-base fallback, instead of being rendered
+        # literally as "[]" in the dashboard.
+        recommendation = normalize_recommendation(recommendation)
+
+
         # =====================================================
-        # STEP 7 : Fallback Using Best Retrieved Record
+        # STEP 7 : Fallback Using the Retrieved Knowledge
         # =====================================================
+        #
+        # Any field that survived normalisation as empty is filled from the
+        # retrieved records. List fields draw on ALL retrieved records rather
+        # than only the closest one, so a thin LLM answer still yields a
+        # substantive, evidence-backed recommendation.
 
         best_record = records[0]
 
+        def _merge(attribute: str, limit: int) -> list:
+            """Collect one field across every retrieved record, de-duplicated,
+            ordered by retrieval rank, and tagged with its source.
 
-        # -------------------------------------------------
-        # Issue Summary
-        # -------------------------------------------------
+            Each entry is stamped with the (EVIDENCE n) marker of the record it
+            came from. The LLM only marks some of its own statements, which
+            left the dashboard showing a source chip on one finding and nothing
+            on the next. Fallback content is drawn straight from a known
+            record, so its provenance is not a guess — every item can carry a
+            verifiable marker.
+            """
+            merged: list = []
+            seen: set[str] = set()
 
-        if not recommendation.get(
-            "issue_summary"
-        ):
+            for rank, record in enumerate(records, start=1):
+                for item in clean_list(getattr(record, attribute, [])):
+                    key = item.lower().rstrip(".")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    merged.append(f"{item} (EVIDENCE {rank})")
+                    if len(merged) >= limit:
+                        return merged
+
+            return merged
+
+        # -- issue summary -------------------------------------------------
+        if not recommendation.get("issue_summary"):
 
             recommendation["issue_summary"] = (
-                best_record.issue
+                f"{clean_text(best_record.issue, 'Unclassified SAP MDG incident')} "
+                f"The submitted ticket matches "
+                f"{clean_text(best_record.business_object, 'an SAP MDG object')} "
+                f"handling in module "
+                f"{clean_text(best_record.module, 'SAP MDG')} "
+                f"({clean_text(best_record.category, 'general')})."
+            ).strip()
+
+            recommendation["summary_source"] = "knowledge_base"
+
+        else:
+            recommendation["summary_source"] = "llm"
+
+        # -- list fields ---------------------------------------------------
+        list_sources = {
+            "root_cause": ("possible_root_causes", 5),
+            "diagnostic_steps": ("diagnostic_steps", 6),
+            "recommended_resolution": ("recommended_resolution", 6),
+        }
+
+        grounding: dict = {}
+
+        for field, (attribute, limit) in list_sources.items():
+
+            if recommendation.get(field):
+                # cap the LLM path at the same limit as the fallback, so
+                # output length does not depend on provenance
+                recommendation[field] = clean_list(
+                    recommendation[field],
+                    max_items=limit,
+                )
+                grounding[field] = "llm"
+                continue
+
+            # _merge already includes records[0], so an empty result here
+            # means no retrieved record carries this field at all.
+            recommendation[field] = _merge(attribute, limit)
+            grounding[field] = "knowledge_base"
+
+        recommendation["grounding"] = grounding
+
+        # -- validate evidence citations -----------------------------------
+        #
+        # The prompt asks the model to mark each statement with the retrieved
+        # incident that supports it, e.g. "(EVIDENCE 2)". Nothing stops it
+        # citing EVIDENCE 7 when only three records were retrieved. An
+        # unverifiable citation undermines the traceability guarantee, so
+        # out-of-range markers are stripped and counted.
+
+        invalid_citations = 0
+
+        for field in list_sources:
+            validated, invalid = validate_citations(
+                recommendation.get(field, []),
+                len(records),
+            )
+            recommendation[field] = validated
+            invalid_citations += invalid
+
+        # the summary can carry a marker too
+        summary_validated, summary_invalid = validate_citations(
+            [recommendation.get("issue_summary", "")],
+            len(records),
+        )
+        recommendation["issue_summary"] = (
+            summary_validated[0] if summary_validated else ""
+        )
+        invalid_citations += summary_invalid
+
+        recommendation["invalid_citations"] = invalid_citations
+
+        if invalid_citations:
+            logger.warning(
+                "Stripped %d citation(s) referring to records outside "
+                "the %d retrieved.",
+                invalid_citations,
+                len(records),
             )
 
+        # -- scalar fields -------------------------------------------------
+        scalar_sources = {
+            "responsible_department": "responsible_department",
+            "resolver_role": "resolver_role",
+            "support_team": "support_team",
+            "business_impact": "business_impact",
+        }
 
-        # -------------------------------------------------
-        # Root Cause
-        # -------------------------------------------------
+        for field, attribute in scalar_sources.items():
 
-        if not recommendation.get(
-            "root_cause"
-        ):
+            if not recommendation.get(field):
 
-            recommendation["root_cause"] = (
-                best_record.possible_root_causes
-            )
+                recommendation[field] = clean_text(
+                    getattr(best_record, attribute, "")
+                )
 
-
-        # -------------------------------------------------
-        # Diagnostic Steps
-        # -------------------------------------------------
-
-        steps = recommendation.get(
-            "diagnostic_steps"
+        # -- operational context straight from the knowledge base ----------
+        recommendation.setdefault(
+            "business_process",
+            clean_text(getattr(best_record, "business_process", "")),
         )
 
-        if (
-            not steps
-            or (
-                isinstance(
-                    steps,
-                    list
-                )
-                and all(
-                    str(step).strip() == ""
-                    for step in steps
-                )
-            )
-        ):
-
-            recommendation[
-                "diagnostic_steps"
-            ] = (
-                best_record.diagnostic_steps
-            )
-
-
-        # -------------------------------------------------
-        # Recommended Resolution
-        # -------------------------------------------------
-
-        resolution = recommendation.get(
-            "recommended_resolution"
+        recommendation.setdefault(
+            "affected_system",
+            clean_text(getattr(best_record, "affected_system", "")),
         )
 
-        if (
-            not resolution
-            or (
-                isinstance(
-                    resolution,
-                    list
-                )
-                and all(
-                    str(res).strip() == ""
-                    for res in resolution
-                )
-            )
-        ):
+        recommendation.setdefault(
+            "priority",
+            clean_text(getattr(best_record, "priority", "")),
+        )
 
-            recommendation[
-                "recommended_resolution"
-            ] = (
-                best_record.recommended_resolution
-            )
+        recommendation.setdefault(
+            "sla",
+            clean_text(getattr(best_record, "sla", "")),
+        )
 
+        recommendation.setdefault(
+            "escalation_level",
+            clean_text(getattr(best_record, "escalation_level", "")),
+        )
 
-        # -------------------------------------------------
-        # Responsible Department
-        # -------------------------------------------------
+        recommendation.setdefault(
+            "estimated_resolution_time",
+            clean_text(getattr(best_record, "estimated_resolution_time", "")),
+        )
 
-        if not recommendation.get(
-            "responsible_department"
-        ):
+        # -- SAP transactions referenced by the retrieved evidence ---------
+        transactions: list = []
+        for record in records:
+            transactions.extend(clean_list(getattr(record, "sap_transactions", [])))
 
-            recommendation[
-                "responsible_department"
-            ] = (
-                best_record.responsible_department
-            )
-
-
-        # -------------------------------------------------
-        # Resolver Role
-        # -------------------------------------------------
-
-        if not recommendation.get(
-            "resolver_role"
-        ):
-
-            recommendation[
-                "resolver_role"
-            ] = (
-                best_record.resolver_role
-            )
-
-
-        # -------------------------------------------------
-        # Business Impact
-        # -------------------------------------------------
-
-        if not recommendation.get(
-            "business_impact"
-        ):
-
-            recommendation[
-                "business_impact"
-            ] = (
-                best_record.business_impact
-            )
-
+        recommendation["sap_transactions"] = clean_list(transactions, max_items=12)
 
         # =====================================================
-        # STEP 8 : Normalize Recommendation Fields
+        # STEP 8 : Final Field Normalisation
         # =====================================================
 
-        for field in [
-
-            "root_cause",
-
-            "diagnostic_steps",
-
-            "recommended_resolution"
-
-        ]:
-
-            value = recommendation.get(
-                field,
-                []
-            )
-
-
-            # -------------------------------------------------
-            # Missing or None
-            # -------------------------------------------------
-
-            if value is None:
-
-                recommendation[field] = []
-
-
-            # -------------------------------------------------
-            # String
-            # -------------------------------------------------
-
-            elif isinstance(
-                value,
-                str
-            ):
-
-                recommendation[field] = [
-
-                    item.strip()
-
-                    for item in value.split(",")
-
-                    if item.strip()
-
-                ]
-
-
-            # -------------------------------------------------
-            # List
-            # -------------------------------------------------
-
-            elif isinstance(
-                value,
-                list
-            ):
-
-                recommendation[field] = [
-
-                    str(item).strip()
-
-                    for item in value
-
-                    if str(item).strip()
-
-                ]
-
-
-            # -------------------------------------------------
-            # Unexpected Type
-            # -------------------------------------------------
-
-            else:
-
-                recommendation[field] = []
-
+        recommendation = normalize_recommendation(recommendation)
 
         # =====================================================
         # STEP 9 : Confidence Calculation
         # =====================================================
 
-        similarity = float(
-            results[0]["similarity"]
-        )
+        # same value the relevance gate used
+        similarity = top_similarity
 
-        confidence = round(
-            similarity * 100
-        )
+        # int(x + 0.5) rather than round(): Python's round() is
+        # banker's rounding, so 40.5 -> 40 and 41.5 -> 42, which makes
+        # ties at the 40/60/75/90 band boundaries fall inconsistently.
+        confidence = int(similarity * 100 + 0.5)
 
         confidence = max(
             0,
@@ -578,7 +607,10 @@ class RecommendationService:
             record = item["record"]
 
             similarity = float(
-                item["similarity"]
+                item.get(
+                    "semantic_similarity",
+                    item["similarity"]
+                )
             )
 
             # Keep similarity between 0 and 1
@@ -610,8 +642,26 @@ class RecommendationService:
                     record.resolver_role
                 ),
 
+                # hybrid_score drives ranking; semantic_similarity is the
+                # pure cosine value that relevance and confidence are judged
+                # on. Both are exposed so the evaluation can report either.
                 "similarity": round(
                     similarity * 100,
+                    2
+                ),
+
+                "hybrid_score": round(
+                    float(item["similarity"]) * 100,
+                    2
+                ),
+
+                "semantic_similarity": round(
+                    float(
+                        item.get(
+                            "semantic_similarity",
+                            item["similarity"]
+                        )
+                    ) * 100,
                     2
                 )
 
@@ -635,11 +685,17 @@ language model using Retrieval-Augmented Generation (RAG).
 The recommendation was generated only from the retrieved
 SAP knowledge records.
 
-The confidence score is derived from the semantic similarity
-between the submitted ticket and the closest matching incident.
+Retrieved incidents were ranked by a hybrid score combining
+semantic similarity (weight 0.60) with SAP keyword, business
+object and category matching (0.25, 0.10, 0.05).
+
+The confidence score and the relevance threshold are derived
+from the semantic similarity alone, not from the hybrid score,
+so that keyword matches cannot compensate for a semantically
+unrelated ticket.
 
 The minimum SAP MDG relevance threshold was
-{self.MIN_RELEVANCE_THRESHOLD * 100:.0f}%.
+{self.MIN_RELEVANCE_THRESHOLD * 100:.0f}% semantic similarity.
 """
 
 

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.index binary
+*.pkl binary
+*.png binary

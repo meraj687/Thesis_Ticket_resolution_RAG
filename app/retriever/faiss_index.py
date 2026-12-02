@@ -8,10 +8,10 @@ Author: Mohammad Aryaan
 Project: SAP MDG Intelligent Support Assistant
 """
 
-from pathlib import Path
-
 import faiss
 import numpy as np
+
+from app.core.paths import FAISS_INDEX_PATH
 
 
 class FaissIndex:
@@ -20,7 +20,7 @@ class FaissIndex:
     of the FAISS vector index.
     """
 
-    INDEX_PATH = Path("models/faiss/faiss.index")
+    INDEX_PATH = FAISS_INDEX_PATH
 
     def __init__(self):
 
@@ -46,9 +46,12 @@ class FaissIndex:
                 "No embeddings were provided to build the FAISS index."
             )
 
-        embeddings = np.asarray(
+        # copy: faiss.normalize_L2 works in place and would otherwise
+        # mutate the caller's array after it has already been saved
+        embeddings = np.array(
             embeddings,
-            dtype=np.float32
+            dtype=np.float32,
+            copy=True
         )
 
         # Normalize embeddings for cosine similarity
@@ -98,7 +101,9 @@ class FaissIndex:
 
         if not self.INDEX_PATH.exists():
             raise FileNotFoundError(
-                f"FAISS index not found:\n{self.INDEX_PATH}"
+                f"FAISS index not found:\n{self.INDEX_PATH}\n"
+                "Run 'python main.py' once to build the embeddings "
+                "and the FAISS index."
             )
 
         self.index = faiss.read_index(
