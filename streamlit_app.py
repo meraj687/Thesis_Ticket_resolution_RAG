@@ -43,7 +43,7 @@ demo_support.install_inprocess_api(api_client)
 DEMO_NOTICE = (
     "**Public demo of an MSc thesis.** This copy runs on Streamlit Community Cloud, so text you "
     "enter is processed on that server: please don't enter confidential ticket data. The LLM "
-    "(Llama 3.2) isn't available here, so answers come from the curated knowledge base. In the "
+    "(Llama 3.2) isn't available here, so answers come from the thesis's knowledge base. In the "
     "thesis's ablation this no-LLM mode made the same retrieval decisions, about 10x faster. "
     "Code: github.com/meraj687/SAP_Ticket_Recommendation_Thesis"
 )

@@ -1,6 +1,6 @@
 # SAP MDG Support Assistant: live demo of an MSc thesis
 
-**▶ Live demo: (link added after deployment)**
+**▶ [Live demo: sap-mdg-rag.streamlit.app](https://sap-mdg-rag.streamlit.app)** (the first visit may take a minute while the model loads)
 
 Free, public demo of my MSc thesis *"Intelligent SAP MDG Support Ticket
 Classification and Resolution Recommendation Using NLP and Retrieval-Augmented
